@@ -183,7 +183,7 @@ jobs:
 
       - name: Set up GraalVM JDK
         if: ${{ inputs.native_image }}
-        uses: graalvm/setup-graalvm@f70bc8032f90a104502824a54bcb94b6f01715bc # v1.6.8
+        uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
           java-version: ${{ inputs.java_version }}
           distribution: 'graalvm'
@@ -221,12 +221,12 @@ jobs:
         if: ${{ fromJson(inputs.runs_on)[0] == 'self-hosted' }}
         uses: stCarolas/setup-maven@12eb41b233df95d49b0c11fc1b5bc8312e5d4ce0
         with:
-          maven-version: 3.10.0
+          maven-version: 3.10.3
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: ${{ inputs.run_poeditor }}
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
           cache: 'pip'
 
       - name: Check requirements.txt existence
@@ -330,7 +330,7 @@ jobs:
 
       - name: Configure AWS credentials
         if: ${{ inputs.container_registry_type == 'amazon-ecr' }}
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ecr_role_to_assume }}
           aws-region: ${{ inputs.ecr_region }}
