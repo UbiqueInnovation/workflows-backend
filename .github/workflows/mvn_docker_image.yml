@@ -89,7 +89,7 @@ on:
         required: false
         default: '["ubuntu-latest"]'
         type: string
-        description: Set to '["self-hosted", "linux"]' if needed.
+        description: Set to '["k8s-runner"]' to run on Kubernetes-hosted runners.
       ecr_region:
         required: false
         type: string
@@ -114,6 +114,11 @@ on:
         required: false
         type: string
         description: only applicable if runs_on self_hosted
+      container_image:
+        default: 'maven:3.9-eclipse-temurin-21'
+        required: false
+        type: string
+        description: Container image for the job.
 
     secrets:
       artifactory_user:
@@ -164,6 +169,8 @@ jobs:
       contents: read # This is required for requesting the JWT in aws-actions/configure-aws-credentials@v4, but only if actions/checkout is used
     name: Create Docker Image
     runs-on: ${{ fromJson(inputs.runs_on) }}
+    container:
+      image: ${{ inputs.container_image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -188,28 +195,17 @@ jobs:
           java-version: ${{ inputs.java_version }}
           distribution: 'graalvm'
 
-      - name: Cache Maven packages on self-hosted MinIO
-        if: ${{ fromJson(inputs.runs_on)[0] == 'self-hosted' }}
-        uses: tespkg/actions-cache@570a8ae32f67c95bcaca3f8cc88702cd318291e9
-        with:
-          endpoint: ${{ inputs.self_hosted_cache_endpoint }}
-          port: ${{ inputs.self_hosted_cache_port }}
-          insecure: true
-          accessKey: ${{ secrets.self_hosted_cache_access_key }}
-          secretKey: ${{ secrets.self_hosted_cache_secret_key }}
-          bucket: ${{ inputs.self_hosted_cache_bucket }}
-          region: ${{ inputs.self_hosted_cache_region }}
-          use-fallback: false
-          path: ~/.m2/repository
-          key: ${{ runner.os }}-${{ inputs.app_name }}-m2-${{ hashFiles('**/pom.xml') }}
-          restore-keys: ${{ runner.os }}-${{ inputs.app_name }}-m2-
+      - name: Compute Maven cache key
+        id: mvn-cache-key
+        run: |
+          HASH=$(find . -name pom.xml -type f -exec sha256sum {} + | sort -k 2 | sha256sum | cut -d' ' -f1)
+          echo "key=${{ runner.os }}-m2-${HASH}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Maven packages
-        if: ${{ fromJson(inputs.runs_on)[0] != 'self-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
+          key: ${{ steps.mvn-cache-key.outputs.key }}
           restore-keys: ${{ runner.os }}-m2-
 
       - name: install apt packages '${{ inputs.install_apt_packages }}'
@@ -217,8 +213,20 @@ jobs:
         run: |
           sudo apt install ${{ inputs.install_apt_packages }}
 
-      - name: Set up Maven
+      - name: Cache Maven installation
+        id: cache-maven
         if: ${{ fromJson(inputs.runs_on)[0] == 'self-hosted' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/maven/3.10.3/x64
+          key: maven-3.10.3-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Add cached Maven to PATH
+        if: ${{ fromJson(inputs.runs_on)[0] == 'self-hosted' && steps.cache-maven.outputs.cache-hit == 'true' }}
+        run: echo "$RUNNER_TOOL_CACHE/maven/3.10.3/x64/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Maven
+        if: ${{ fromJson(inputs.runs_on)[0] == 'self-hosted' && steps.cache-maven.outputs.cache-hit != 'true' }}
         uses: stCarolas/setup-maven@12eb41b233df95d49b0c11fc1b5bc8312e5d4ce0
         with:
           maven-version: 3.10.3
@@ -254,8 +262,9 @@ jobs:
         if: ${{ ! inputs.use_mvn_central }}
         uses: whelk-io/maven-settings-xml-action@9dc09b23833fa9aa7f27b63db287951856f3433d
         with:
-          servers: '[{"id": "ubique-artifactory", "username": "${{ secrets.artifactory_user}}", "password": "${{ secrets.artifactory_password }}"}]'
+          servers: '[{"id": "ubique-artifactory", "username": "${{ secrets.artifactory_user}}", "password": "${{ secrets.artifactory_password }}"}, {"id": "ubique-central-mirror", "username": "${{ secrets.artifactory_user }}", "password": "${{ secrets.artifactory_password }}"}]'
           repositories: '[{"id" : "ubique-artifactory", "url" : "${{ secrets.artifactory_url }}${{ secrets.artifactory_repo }}"}]'
+          mirrors: '[{"id": "ubique-central-mirror", "mirrorOf": "central", "url": "https://artifactory.ubique.ch/artifactory/remote-maven-central/"}]'
 
       - name: Set TAG_NAME from ref_name
         run: echo "TAG_NAME=${{ inputs.ref_name }}" >> $GITHUB_ENV
